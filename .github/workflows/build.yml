@@ -3,6 +3,9 @@
 # الريبو ده مفيهوش كود PhotoCraft: الـ workflow بينزّل النسخة الأصلية من جيت هاب عند
 # الكوميت المثبّت تحت، وبيطبّق عليه ملف camera-raw.patch (وفيه محرر index.html جواه)،
 # وبعدها يبني البرنامج على سيرفرات جيت هاب وينزّل الملف المضغوط.
+#
+# لو أي خطوة فشلت، سبب الفشل بيظهر في صفحة التشغيل نفسه في أول الصفحة (تحت علامة الخطأ)،
+# مش محتاج تدوّر في اللوج.
 name: Build PhotoCraft with RAW Develop
 
 on:
@@ -37,6 +40,7 @@ jobs:
         run: |
           git config --global core.autocrlf false
           git config --global core.longpaths true
+          git --version
 
       - name: تنزيل كود PhotoCraft
         shell: pwsh
@@ -44,26 +48,60 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path work | Out-Null
           curl.exe -L --retry 3 --fail --silent --show-error -o work\photocraft.tar.gz "https://codeload.github.com/$env:PHOTOCRAFT_REPO/tar.gz/$env:PHOTOCRAFT_COMMIT"
-          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تنزيل PhotoCraft' }
+          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تنزيل كود PhotoCraft من جيت هاب' }
           tar -xzf work\photocraft.tar.gz -C work
-          if ($LASTEXITCODE -ne 0) { throw 'تعذّر فك الضغط' }
+          if ($LASTEXITCODE -ne 0) { throw 'تعذّر فك ضغط كود PhotoCraft' }
           $dir = Get-ChildItem work -Directory | Where-Object { $_.Name -like 'photocraft-*' } | Select-Object -First 1
           if (-not $dir) { throw 'مفيش فولدر PhotoCraft بعد فك الضغط' }
           Move-Item -LiteralPath $dir.FullName -Destination src
-          Write-Output "كود PhotoCraft جاهز في src"
+          if (-not (Test-Path 'src\Cargo.toml')) { throw 'كود PhotoCraft مش كامل: Cargo.toml مش موجود في src' }
+          Write-Output "كود PhotoCraft جاهز في src (الكوميت $env:PHOTOCRAFT_COMMIT)"
 
       - name: تركيب محرر RAW Develop
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          Push-Location src
-          git apply --check --verbose ..\camera-raw.patch
-          if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'الباتش مش راكب على النسخة دي من PhotoCraft' }
-          git apply --verbose ..\camera-raw.patch
-          if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'تعذّر تطبيق الباتش' }
-          $hash = (Get-FileHash crates\ui-egui\assets\camera-raw.html -Algorithm SHA256).Hash
-          Write-Output "بصمة ملف المحرر: $hash"
-          Pop-Location
+          # الباتش بيتطبّق من روت الريبو بـ --directory=src، مش من جوه src.
+          # جيت لما بيتشغّل من فولدر جوه ريبو بيعتبر المسارات نسبية لأصل الريبو، وأي مسار
+          # بره الفولدر اللي اتشغّل منه بيتخطاه ويكتب "Skipped patch" ويكمل بنجاح —
+          # وده اللي ضيّع تشغيل كامل قبل كده.
+          if (-not (Test-Path 'camera-raw.patch')) { throw 'ملف camera-raw.patch مش موجود في الريبو — ارفعه الأول' }
+          if (-not (Test-Path 'src\Cargo.toml')) { throw 'فولدر src مش جاهز' }
+          $check = git apply --check --verbose --directory=src camera-raw.patch 2>&1
+          $code = $LASTEXITCODE
+          $check | ForEach-Object { Write-Output $_ }
+          if ($code -ne 0) {
+            $check | Where-Object { $_ -ne '' } | ForEach-Object { Write-Output "::error::git apply: $_" }
+            throw 'الباتش مش راكب على نسخة PhotoCraft دي (شوف سطور git apply فوق)'
+          }
+          $applied = git apply --verbose --directory=src camera-raw.patch 2>&1
+          $code = $LASTEXITCODE
+          $applied | ForEach-Object { Write-Output $_ }
+          if ($code -ne 0) { throw 'تعذّر تطبيق الباتش بعد ما اتأكد إنه راكب' }
+
+          $files = @(
+            'src\crates\engine-core\src\shell_commands.rs',
+            'src\crates\ui-egui\src\app.rs',
+            'src\crates\ui-egui\src\camera_raw.rs',
+            'src\crates\ui-egui\src\lib.rs',
+            'src\crates\ui-egui\src\menus\invoke.rs',
+            'src\crates\ui-egui\src\menus\items.rs',
+            'src\crates\ui-egui\src\menus\state.rs',
+            'src\crates\ui-egui\assets\camera-raw.html'
+          )
+          $missing = @($files | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) {
+            $missing | ForEach-Object { Write-Output "::error::ملف ناقص بعد الباتش: $_" }
+            throw 'الباتش ما اشتغلش على الملفات — فيه ملف ناقص'
+          }
+          $command = (Select-String -Path 'src\crates\engine-core\src\shell_commands.rs' -Pattern 'rawDevelop.open' -SimpleMatch | Measure-Object).Count
+          $hook = (Select-String -Path 'src\crates\ui-egui\src\menus\invoke.rs' -Pattern 'camera_raw::intercept' -SimpleMatch | Measure-Object).Count
+          $editor = (Get-FileHash 'src\crates\ui-egui\assets\camera-raw.html' -Algorithm SHA256).Hash
+          Write-Output "أمر القائمة: $command | وصلة invoke: $hook | بصمة المحرر: $editor"
+          if ($command -lt 1 -or $hook -lt 1) {
+            Write-Output '::error::الباتش اشتغل ناقص: أمر القائمة أو وصلة invoke مش موجود'
+            throw 'الباتش اشتغل ناقص'
+          }
+          Write-Output 'محرر RAW Develop اتطبّق على الكود'
 
       - name: تنزيل خطوط craft-fonts
         continue-on-error: true
@@ -97,10 +135,13 @@ jobs:
         shell: pwsh
         run: |
           rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --no-self-update
-          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تنزيل Rust' }
+          if ($LASTEXITCODE -ne 0) { throw "تعذّر تنزيل Rust $env:RUST_TOOLCHAIN" }
           rustup component add --toolchain $env:RUST_TOOLCHAIN clippy rustfmt
+          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تركيب clippy و rustfmt' }
           rustup target add --toolchain $env:RUST_TOOLCHAIN wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تركيب هدف wasm32' }
           rustc --version
+          cargo --version
 
       - name: بناء البرنامج
         shell: pwsh
@@ -111,10 +152,23 @@ jobs:
           # مكتبة C مدمجة في الملف نفسه: البرنامج مش محتاج يتثبّت عليه حاجة.
           $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
           Push-Location src
-          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc
+          Write-Output '==== بيانات التشخيص ===='
+          Write-Output "المسار: $((Get-Location).Path)"
+          Write-Output "ملف المحرر: $(Test-Path 'crates\ui-egui\src\camera_raw.rs')"
+          Write-Output "بصمة المحرر: $((Get-FileHash 'crates\ui-egui\assets\camera-raw.html' -Algorithm SHA256).Hash)"
+          Write-Output "أمر RAW Develop في الجدول: $((Select-String -Path 'crates\engine-core\src\shell_commands.rs' -Pattern 'rawDevelop.open' -SimpleMatch | Measure-Object).Count)"
+          rustup show active-toolchain
+          rustc -vV
+          cargo -V
+          Write-Output '========================='
+          # اللوج بيتحفظ في ملف كمان، فأول خطأ بيطلع في صفحة التشغيل نفسها.
+          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath ..\build.log
           $code = $LASTEXITCODE
           Pop-Location
-          if ($code -ne 0) { throw 'البناء فشل — ابعت صورة من آخر سطور اللوج' }
+          if ($code -ne 0) {
+            Get-Content ..\build.log -Tail 40 | Where-Object { $_ -ne '' } | ForEach-Object { Write-Output "::error::$_" }
+            throw 'البناء فشل — أول خطأ ظاهر فوق في صفحة التشغيل'
+          }
 
       - name: تجهيز الملف المضغوط
         shell: pwsh
