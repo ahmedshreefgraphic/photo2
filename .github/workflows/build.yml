@@ -3,6 +3,8 @@
 # الريبو ده مفيهوش كود PhotoCraft: الـ workflow بينزّل النسخة الأصلية من جيت هاب عند
 # الكوميت المثبّت تحت، وبيطبّق عليه ملف camera-raw.patch (وفيه محرر index.html جواه)،
 # وبعدها يبني البرنامج على سيرفرات جيت هاب وينزّل الملف المضغوط.
+# وفيه كمان changes.patch: تعديلاتنا التسعة على كود PhotoCraft، بتتطبق بعد باتش المحرر
+# وقبل البناء، والبناء بيتأكد إن كل تعديل منها ظاهر في الكود.
 #
 # لو أي خطوة فشلت، سبب الفشل بيظهر في صفحة التشغيل نفسه في أول الصفحة (تحت علامة الخطأ).
 name: Build PhotoCraft with RAW Develop
@@ -148,6 +150,103 @@ jobs:
           }
           Write-Output 'محرر RAW Develop اتطبّق على الكود'
 
+      - name: تطبيق تعديلاتنا (تسعة تعديلات)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path 'changes.patch')) { throw 'ملف changes.patch مش موجود في الريبو — ارفعه مع الباقي' }
+          if (-not (Test-Path 'src\Cargo.toml')) { throw 'فولدر src مش جاهز' }
+
+          # نفس إصلاح camera-raw.patch: لو الملف اتلزق من Notepad ووصل CRLF، جيت بيرفض كل التعديلات.
+          $raw = [System.IO.File]::ReadAllBytes('changes.patch')
+          $clean = [System.Collections.Generic.List[byte]]::new()
+          $removed = 0
+          for ($i = 0; $i -lt $raw.Length; $i++) {
+            if ($raw[$i] -eq 13 -and ($i + 1) -lt $raw.Length -and $raw[$i + 1] -eq 10) { $removed++; continue }
+            $clean.Add($raw[$i])
+          }
+          if ($removed -gt 0) {
+            [System.IO.File]::WriteAllBytes('changes.patch', $clean.ToArray())
+            Write-Output "اتصلّحت نهايات سطور changes.patch (شال $removed حرف CR)"
+          } else {
+            Write-Output 'نهايات سطور changes.patch سليمة (LF)'
+          }
+
+          $size = (Get-Item 'changes.patch').Length
+          if ($size -lt 110000) { throw "ملف changes.patch ناقص أو مش مرفوع كامل ($size بايت)" }
+          Write-Output "حجم changes.patch: $size بايت"
+
+          $check = git apply --check --verbose --directory=src changes.patch 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $check | Where-Object { $_ -ne '' } | ForEach-Object { Write-Output "::error::git apply: $_" }
+            throw 'changes.patch مش راكب على الكود بعد باتش المحرر (شوف سطور git apply فوق)'
+          }
+          git apply --verbose --directory=src changes.patch 2>&1 | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تطبيق changes.patch بعد ما اتأكد إنه راكب' }
+          Write-Output 'تعديلاتنا التسعة اتطبقت على src'
+
+      - name: التأكد إن كل تعديل اتطبق فعلاً
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # كل سطر: اسم التعديل، الملف، والنص اللي لازم يكون موجود (أو مش موجود لو فيه absent).
+          $checks = @(
+            @{ change = '1. الأداء: من غير سؤال GPU'; file = 'crates\ui-egui\src\gpu_status.rs'; text = 'photocraft.gpu.fallback_reported' },
+            @{ change = '1. الأداء: من غير سؤال GPU'; file = 'crates\ui-egui\src\app\gpu.rs'; text = 'software adapter: the CPU canvas draws the document' },
+            @{ change = '2. المحرر جوه نافذة البرنامج'; file = 'crates\ui-egui\Cargo.toml'; text = 'photocraft-webhost' },
+            @{ change = '2. المحرر جوه نافذة البرنامج'; file = 'crates\webhost\src\lib.rs'; text = 'pub struct Host' },
+            @{ change = '2. المحرر جوه نافذة البرنامج'; file = 'crates\ui-egui\src\app.rs'; text = 'camera_raw::frame' },
+            @{ change = '3. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\custom_rows.rs'; text = 'fn memory_usage_block' },
+            @{ change = '3. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\fields.rs'; text = 'drawn whole by the app, in English' },
+            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\engine-core\src\cmd\lens_cmds.rs'; text = 'PhotoCraft has no Camera Raw screen' },
+            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'filter.cameraRaw'; absent = $true },
+            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\engine-core\src\prefs\validate.rs'; text = '("rawDefaults", "RAW Defaults")'; absent = $true },
+            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\ui-egui\src\jobs_ui.rs'; text = 'No Camera Raw screen' },
+            @{ change = '5. كلام شاشة البداية'; file = 'crates\ui-egui\src\canvas\start_screen.rs'; text = 'Welcome to PhotoCraft' },
+            @{ change = '5. كلام شاشة البداية'; file = 'crates\ui-egui\src\canvas\start_screen.rs'; text = 'New file' },
+            @{ change = '6. سؤال الدمج على CMYK و Lab'; file = 'crates\engine-core\src\cmd\color_cmds.rs'; text = 'flatten_command' },
+            @{ change = '6. سؤال الدمج على CMYK و Lab'; file = 'crates\ui-egui\src\dialogs\grayscale_mode_prompt.rs'; text = 'fn ask_flatten' },
+            @{ change = '6. سؤال الدمج على CMYK و Lab'; file = 'crates\ui-egui\src\menus\invoke.rs'; text = 'ask_flatten' },
+            @{ change = '7. Smoothness في التدرج'; file = 'crates\ui-egui\src\state\tool_options.rs'; text = 'gradient_smoothness' },
+            @{ change = '7. Smoothness في التدرج'; file = 'crates\ui-egui\src\tools\gradient_ui\bar.rs'; text = 'gradient_smoothness' },
+            @{ change = '8. PDF Presentation'; file = 'crates\engine-core\src\cmd\automate_cmds\pdf_presentation.rs'; text = 'PDF' },
+            @{ change = '8. PDF Presentation'; file = 'crates\ui-egui\src\dialogs\pdf_presentation_ui.rs'; text = 'PDF' },
+            @{ change = '8. PDF Presentation'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'file.automate.pdfPresentation' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\doc\src\text.rs'; text = 'pub enum Kashida {' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\text\src\layout\kashida.rs'; text = 'pub(super) const TATWEEL' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\text\src\layout.rs'; text = 'mod kashida;' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\engine-core\src\cmd\type_cmds.rs'; text = 'kashida' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\ui-egui\src\tools\type_tool\justification.rs'; text = 'type.justification' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\ui-egui\src\panels\registry.rs'; text = 'justification::panel_rows' },
+            @{ change = '9. الكشيدة في التسطير'; file = 'crates\text\src\layout\kashida.rs'; text = 'pub(super) fn priority(' }
+          )
+          $bad = @()
+          foreach ($c in $checks) {
+            $path = Join-Path 'src' $c.file
+            if (-not (Test-Path -LiteralPath $path)) { $bad += "$($c.change): الملف مش موجود — $($c.file)"; continue }
+            $found = (Select-String -LiteralPath $path -Pattern $c.text -SimpleMatch -Quiet) -eq $true
+            if ($c.absent) {
+              if ($found) { $bad += "$($c.change): لسه موجود — $($c.file)" }
+            } elseif (-not $found) {
+              $bad += "$($c.change): مش موجود — $($c.file)"
+            }
+          }
+          # أي .rej أو .orig معناها إن جزء من التعديل ما اتطبقش.
+          Get-ChildItem -Path 'src' -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -eq '.rej' -or $_.Extension -eq '.orig' } |
+            ForEach-Object { $bad += "جزء من تعديل ما اتطبقش: $($_.FullName)" }
+          # الباتش لازم يطابق الكود بالظبط: عكسه يتراجع من غير مشاكل.
+          git apply --reverse --check --directory=src changes.patch 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) { $bad += 'الكود مش مطابق لـ changes.patch بالظبط (فيه تعديل زيادة أو ناقص)' }
+          # محرر RAW Develop لازم يفضل زي ما هو بايت ببايت.
+          $editor = (Get-FileHash 'src\crates\ui-egui\assets\camera-raw.html' -Algorithm SHA256).Hash.ToLower()
+          if ($editor -ne '9d7fb64fe566f4ee6ae03e39beaa39dd97bdbd008e012910d96154995a8f26a3') { $bad += "ملف المحرر اتغيّر: $editor" }
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Output "::error::$_" }
+            throw "التعديلات مش مظبوطة ($($bad.Count) حاجة) — الأسماء فوق بتقول أنهي تعديل"
+          }
+          Write-Output 'كل التعديلات التسعة موجودة، ومفيش .rej، والمحرر زي ما هو'
+
       - name: تنزيل خطوط craft-fonts
         continue-on-error: true
         shell: pwsh
@@ -187,6 +286,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'تعذّر تركيب هدف wasm32' }
           rustc --version
           cargo --version
+
+      - name: تجهيز الحزم وتحديث Cargo.lock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # التعديل رقم 2 بيضيف crate جديدة (webhost) بمكتبة wry، فـ Cargo.lock لازم ياخد السطور
+          # الجديدة قبل خطوة البناء لأنها بتشتغل بـ --locked. cargo fetch بيحدّثه بأقل إضافة وينزّل الحزم.
+          Push-Location src
+          cargo fetch 2>&1 | ForEach-Object { Write-Output $_ }
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw 'تعذّر تجهيز الحزم أو تحديث Cargo.lock' }
+          if (-not (Select-String -Path 'src\Cargo.lock' -Pattern 'name = "wry"' -SimpleMatch -Quiet)) {
+            throw 'Cargo.lock مافيهوش wry بعد التحديث — التعديل رقم 2 مش كامل'
+          }
+          Write-Output 'Cargo.lock اتحدّث وفيه wry'
 
       - name: بناء البرنامج
         shell: pwsh
