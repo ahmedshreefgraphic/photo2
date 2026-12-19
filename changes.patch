@@ -1019,7 +1019,7 @@ index c6872ed..4f136ff 100644
  photocraft-paint = { workspace = true }
  # Reading files to open them (bounded reads, a clear error for files larger than memory).
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index 3282f2a..6ce741b 100644
+index 3282f2a..c972774 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
 @@ -327,6 +327,8 @@ impl eframe::App for PhotocraftApp {
@@ -1027,7 +1027,7 @@ index 3282f2a..6ce741b 100644
          // its OK reaches the loopback server.
          crate::camera_raw::poll(self);
 +        // The hosted editor fills the window while it is up, and the page asks to close with Escape.
-+        crate::camera_raw::frame(self, ctx);
++        crate::camera_raw::frame(self);
          self.logic_frame(ctx, frame);
      }
  
@@ -1054,23 +1054,29 @@ index ebb786d..87e382c 100644
          }
          let Some(gpu) = self.gpu.clone() else { return };
 diff --git a/crates/ui-egui/src/camera_raw.rs b/crates/ui-egui/src/camera_raw.rs
-index 8e482ac..095fc7b 100644
+index 8e482ac..f56a886 100644
 --- a/crates/ui-egui/src/camera_raw.rs
 +++ b/crates/ui-egui/src/camera_raw.rs
-@@ -40,7 +40,11 @@ fn open(app: &mut crate::PhotocraftApp) -> Result<Value, String> {
-     let port = listener.local_addr().map_err(|e| format!("cannot read the port: {e}"))?.port();
-     std::thread::spawn(move || serve(listener, image));
-     let url = format!("http://127.0.0.1:{port}/");
+@@ -35,12 +35,12 @@ pub fn intercept(app: &mut crate::PhotocraftApp, id: &str, params: &Value) -> Op
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+ fn open(app: &mut crate::PhotocraftApp) -> Result<Value, String> {
+-    let image = document_png(app);
+-    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("cannot listen on this machine: {e}"))?;
+-    let port = listener.local_addr().map_err(|e| format!("cannot read the port: {e}"))?.port();
+-    std::thread::spawn(move || serve(listener, image));
+-    let url = format!("http://127.0.0.1:{port}/");
 -    launch(&url)?;
++    let url = hosted_open(app)?;
 +    // Inside PhotoCraft's own window when the machine can host the page; the browser window stays as
 +    // the fallback, so the command never dead-ends (no WebView2 runtime, no window handle).
-+    if !hosted_open(&url) {
++    if !host_in_window(&url) {
 +        launch(&url)?;
 +    }
      Ok(serde_json::json!({"url": url}))
  }
  
-@@ -77,6 +81,8 @@ pub fn poll(app: &mut crate::PhotocraftApp) {
+@@ -77,6 +77,8 @@ pub fn poll(app: &mut crate::PhotocraftApp) {
      if app.run("file.placeEmbedded", place).is_err() {
          let _ = app.run("file.open", serde_json::json!({"path": target}));
      }
@@ -1079,6 +1085,94 @@ index 8e482ac..095fc7b 100644
  }
  
  #[cfg(target_arch = "wasm32")]
+@@ -273,3 +275,87 @@ fn fallback(url: &str) -> Result<(), String> {
+ fn fallback(url: &str) -> Result<(), String> {
+     std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(|e| format!("cannot open {url}: {e}"))
+ }
++
++// ------------------------------------------------------------------------------ the hosted page
++
++/// The page hosted inside this window, on the UI thread: a native view is not `Send`, and this is
++/// the only thread that draws it.
++#[cfg(not(target_arch = "wasm32"))]
++thread_local! {
++    static HOST: std::cell::RefCell<Option<photocraft_webhost::Host>> = std::cell::RefCell::new(None);
++}
++
++/// Runs `f` on the hosted page, if there is one.
++#[cfg(not(target_arch = "wasm32"))]
++fn with_host<R>(f: impl FnOnce(Option<&mut photocraft_webhost::Host>) -> R) -> R {
++    HOST.with(|host| f(host.borrow_mut().as_mut()))
++}
++
++/// Shows `url` inside the app's window. `false` when the machine cannot host it, and the caller
++/// falls back to the browser window.
++#[cfg(not(target_arch = "wasm32"))]
++fn host_in_window(url: &str) -> bool {
++    HOST.with(|slot| {
++        let mut slot = slot.borrow_mut();
++        let host = slot.get_or_insert_with(photocraft_webhost::Host::new);
++        host.open(url).is_ok()
++    })
++}
++
++/// Serves the editor and the open document on this machine's loopback address, and answers with the
++/// address it is on. Nothing leaves the machine.
++#[cfg(not(target_arch = "wasm32"))]
++pub fn hosted_open(app: &mut crate::PhotocraftApp) -> Result<String, String> {
++    let image = document_png(app);
++    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("cannot listen on this machine: {e}"))?;
++    let port = listener.local_addr().map_err(|e| format!("cannot read the port: {e}"))?.port();
++    std::thread::spawn(move || serve(listener, image));
++    Ok(format!("http://127.0.0.1:{port}/"))
++}
++
++/// The browser build has no desktop to host the page on.
++#[cfg(target_arch = "wasm32")]
++pub fn hosted_open(_app: &mut crate::PhotocraftApp) -> Result<String, String> {
++    Err("RAW Develop opens in the desktop app".into())
++}
++
++/// Drops the hosted page, if there is one: the app's own workspace comes back.
++pub fn hosted_close() {
++    #[cfg(not(target_arch = "wasm32"))]
++    {
++        with_host(|host| {
++            if let Some(host) = host {
++                host.close();
++            }
++        });
++    }
++}
++
++/// Keeps the hosted page over the window's client area, and closes it when the page asks (Escape,
++/// which the page posts over IPC because a focused native view keeps the keyboard).
++#[cfg(not(target_arch = "wasm32"))]
++pub fn frame(app: &mut crate::PhotocraftApp) {
++    if !with_host(|host| host.is_some_and(|host| host.is_open())) {
++        return;
++    }
++    let ctx = app.ctx().clone();
++    let Some(points) = ctx.input(|input| input.viewport().inner_rect) else { return };
++    let scale = ctx.pixels_per_point();
++    let x = (points.min.x * scale).round() as i32;
++    let y = (points.min.y * scale).round() as i32;
++    let width = (points.width() * scale).round().max(1.0) as u32;
++    let height = (points.height() * scale).round().max(1.0) as u32;
++    with_host(|host| {
++        let Some(host) = host else { return };
++        host.set_bounds(x, y, width, height);
++        host.set_visible(true);
++        if host.take_messages().iter().any(|message| message == "escape") {
++            host.close();
++            ctx.request_repaint();
++        }
++    });
++}
++
++/// The browser build has no window of its own to host the page in.
++#[cfg(target_arch = "wasm32")]
++pub fn frame(_app: &mut crate::PhotocraftApp) {}
 diff --git a/crates/ui-egui/src/canvas/start_screen.rs b/crates/ui-egui/src/canvas/start_screen.rs
 index a9ae1bc..684b110 100644
 --- a/crates/ui-egui/src/canvas/start_screen.rs
@@ -1217,10 +1311,10 @@ index 268a243..0e4a99e 100644
      let revealed = crate::layer_reveal::mark(app);
 diff --git a/crates/ui-egui/src/dialogs/pdf_presentation_ui.rs b/crates/ui-egui/src/dialogs/pdf_presentation_ui.rs
 new file mode 100644
-index 0000000..80a7dc7
+index 0000000..fe9c4be
 --- /dev/null
 +++ b/crates/ui-egui/src/dialogs/pdf_presentation_ui.rs
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,429 @@
 +//! File › Automate › PDF Presentation…, laid out like the reference application's dialog: the Source Files group with
 +//! the list of sources and its Add Open Files, Add Files and Remove buttons, then Output Options (Multi-Page Document
 +//! or Presentation) with the Presentation Options under it, and a Save that asks where to write the PDF and writes it.
@@ -1473,7 +1567,9 @@ index 0000000..80a7dc7
 +                .sizing(Sizing::FillWidth)
 +                .select(SelectMode::Single)
 +                .selection(Bind::bound(&mut selection))
-+                .show_items(ui, &source, &mut |key, at| {
++                .show_items(ui, &source, &mut |key, cx| {
++                    // The row's position in the source: the item context carries it (`ItemCx::at`).
++                    let at = cx.at;
 +                    let name = source.names.get(at).cloned().unwrap_or_else(|| key.clone());
 +                    let detail = source.details.get(at).cloned().unwrap_or_default();
 +                    ListRow::new(name).description(detail.clone()).tooltip(detail)
@@ -1820,7 +1916,7 @@ index afd4a72..af6251a 100644
      PanelEntry { heights: Some(NAVIGATOR_HEIGHTS), ..panel("navigator", || tl!("Navigator").to_string(), "navigation", LEAST, super::navigator::navigator) },
      PanelEntry {
 diff --git a/crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs b/crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs
-index cf95dcc..621bdf3 100644
+index cf95dcc..d2bac2e 100644
 --- a/crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs
 +++ b/crates/ui-egui/src/prefs/prefs_ui/custom_rows.rs
 @@ -24,6 +24,7 @@ use craft::ui::runtime::cursor::CursorBitmap;
@@ -1859,7 +1955,7 @@ index cf95dcc..621bdf3 100644
              super::fields::EXPORT_LOCATION => export_location_row(ui, draft),
              RAW_XMP_SIDECARS => raw_xmp_sidecars_row(ui, draft),
              GPU_BACKEND => self.gpu_rows(ui, draft),
-@@ -778,76 +787,96 @@ fn hover_width_row(ui: &mut egui::Ui, draft: &mut SettingsDraft, lang: crate::i1
+@@ -778,76 +787,102 @@ fn hover_width_row(ui: &mut egui::Ui, draft: &mut SettingsDraft, lang: crate::i1
      }
  }
  
@@ -1986,20 +2082,26 @@ index cf95dcc..621bdf3 100644
              self.adapter_row(ui, draft);
 -        });
 +        }
-+        let mut gpu_memory = f64::from(draft.get::<u32>(GPU_MEMORY).unwrap_or(0));
-+        let shown = NumberField::new("GPU Memory (MB, 0 = automatic)".to_string(), Bind::bound(&mut gpu_memory)).range(0.0..=65536.0).step(64.0).whole_only(true).show(ui);
-+        if let Some(value) = shown.edit.events.landed().cloned().flatten() {
-+            draft.set(GPU_MEMORY, &(value.round().clamp(0.0, 65536.0) as u32));
++        let stored_memory = draft.get::<u32>(GPU_MEMORY).unwrap_or(0);
++        let mut gpu_memory = Some(f64::from(stored_memory));
++        NumberField::new("GPU Memory (MB, 0 = automatic)".to_string(), Bind::bound(&mut gpu_memory)).range(0.0..=65536.0).step(64.0).whole_only(true).show(ui);
++        let gpu_memory = gpu_memory.unwrap_or(f64::from(stored_memory)).round().clamp(0.0, 65536.0) as u32;
++        if gpu_memory != stored_memory {
++            draft.set(GPU_MEMORY, &gpu_memory);
 +        }
-+        let mut effect_cache = f64::from(draft.get::<u32>(EFFECT_CACHE).unwrap_or(768));
-+        let shown = NumberField::new("Effect Cache (MB)".to_string(), Bind::bound(&mut effect_cache)).range(16.0..=65536.0).step(16.0).whole_only(true).show(ui);
-+        if let Some(value) = shown.edit.events.landed().cloned().flatten() {
-+            draft.set(EFFECT_CACHE, &(value.round().clamp(16.0, 65536.0) as u32));
++        let stored_cache = draft.get::<u32>(EFFECT_CACHE).unwrap_or(768);
++        let mut effect_cache = Some(f64::from(stored_cache));
++        NumberField::new("Effect Cache (MB)".to_string(), Bind::bound(&mut effect_cache)).range(16.0..=65536.0).step(16.0).whole_only(true).show(ui);
++        let effect_cache = effect_cache.unwrap_or(f64::from(stored_cache)).round().clamp(16.0, 65536.0) as u32;
++        if effect_cache != stored_cache {
++            draft.set(EFFECT_CACHE, &effect_cache);
 +        }
-+        let mut tile = f64::from(draft.get::<u32>(CACHE_TILE_SIZE).unwrap_or(8192));
-+        let shown = NumberField::new("GPU Tile Size (px)".to_string(), Bind::bound(&mut tile)).range(64.0..=8192.0).step(64.0).whole_only(true).show(ui);
-+        if let Some(value) = shown.edit.events.landed().cloned().flatten() {
-+            draft.set(CACHE_TILE_SIZE, &(value.round().clamp(64.0, 8192.0) as u32));
++        let stored_tile = draft.get::<u32>(CACHE_TILE_SIZE).unwrap_or(8192);
++        let mut tile = Some(f64::from(stored_tile));
++        NumberField::new("GPU Tile Size (px)".to_string(), Bind::bound(&mut tile)).range(64.0..=8192.0).step(64.0).whole_only(true).show(ui);
++        let tile = tile.unwrap_or(f64::from(stored_tile)).round().clamp(64.0, 8192.0) as u32;
++        if tile != stored_tile {
++            draft.set(CACHE_TILE_SIZE, &tile);
 +        }
 +        let mut low_res = draft.get::<bool>(LOW_RES_PREVIEWS).unwrap_or(true);
 +        let was_low_res = low_res;
@@ -2017,7 +2119,7 @@ index cf95dcc..621bdf3 100644
      }
  
      /// Which GPU draws on a machine with several. A saved adapter no listed one matches stays listed, marked ⚠, so
-@@ -944,75 +973,101 @@ pub(super) fn rendering_mode_value(draft: &SettingsDraft) -> String {
+@@ -944,75 +979,103 @@ pub(super) fn rendering_mode_value(draft: &SettingsDraft) -> String {
      })
  }
  
@@ -2045,12 +2147,12 @@ index cf95dcc..621bdf3 100644
 +fn history_states_row(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
 +    history_block(ui);
 +    let stored = draft.get::<u32>(HISTORY_STATES).unwrap_or(50);
-+    let mut states = f64::from(stored);
++    let mut states = Some(f64::from(stored));
 +    Row::new().show(ui, |ui, _| {
 +        Text::new("History States:".to_string()).show(ui);
 +        NumberField::new("History States".to_string(), Bind::bound(&mut states)).range(1.0..=1000.0).step(1.0).whole_only(true).show(ui);
 +    });
-+    let states = states.round().clamp(1.0, 1000.0) as u32;
++    let states = states.unwrap_or(f64::from(stored)).round().clamp(1.0, 1000.0) as u32;
 +    if states != stored {
 +        draft.set(HISTORY_STATES, &states);
 +    }
@@ -2059,12 +2161,12 @@ index cf95dcc..621bdf3 100644
 +
 +fn cache_levels_row(ui: &mut egui::Ui, draft: &mut SettingsDraft) {
 +    let stored = draft.get::<u32>(CACHE_LEVELS).unwrap_or(4);
-+    let mut levels = f64::from(stored);
++    let mut levels = Some(f64::from(stored));
 +    Row::new().show(ui, |ui, _| {
 +        Text::new("Cache Levels:".to_string()).show(ui);
 +        NumberField::new("Cache Levels".to_string(), Bind::bound(&mut levels)).range(1.0..=8.0).step(1.0).whole_only(true).show(ui);
 +    });
-+    let levels = levels.round().clamp(1.0, 8.0) as u32;
++    let levels = levels.unwrap_or(f64::from(stored)).round().clamp(1.0, 8.0) as u32;
 +    if levels != stored {
 +        draft.set(CACHE_LEVELS, &levels);
      }
@@ -2134,10 +2236,12 @@ index cf95dcc..621bdf3 100644
          disks.push(json!({"enabled": true, "path": ""}));
          draft.set(SCRATCH_DISKS, &disks);
      }
-+    let mut limit = f64::from(draft.get::<u32>("scratchDisks.sizeLimitMb").unwrap_or(0));
-+    let shown = NumberField::new("Scratch Size Limit (MB, 0 = no limit)".to_string(), Bind::bound(&mut limit)).range(0.0..=1_048_576.0).step(64.0).whole_only(true).show(ui);
-+    if let Some(value) = shown.edit.events.landed().cloned().flatten() {
-+        draft.set("scratchDisks.sizeLimitMb", &(value.round().clamp(0.0, 1_048_576.0) as u32));
++    let stored_limit = draft.get::<u32>("scratchDisks.sizeLimitMb").unwrap_or(0);
++    let mut limit = Some(f64::from(stored_limit));
++    NumberField::new("Scratch Size Limit (MB, 0 = no limit)".to_string(), Bind::bound(&mut limit)).range(0.0..=1_048_576.0).step(64.0).whole_only(true).show(ui);
++    let limit = limit.unwrap_or(f64::from(stored_limit)).round().clamp(0.0, 1_048_576.0) as u32;
++    if limit != stored_limit {
++        draft.set("scratchDisks.sizeLimitMb", &limit);
 +    }
      let scratch = photocraft_raster::spill::stats();
      if scratch.free_space_unmeasured {
@@ -2156,7 +2260,7 @@ index cf95dcc..621bdf3 100644
      }
  }
  
-@@ -1326,4 +1381,4 @@ mod recent_fonts_range_tests;
+@@ -1326,4 +1389,4 @@ mod recent_fonts_range_tests;
  
  #[cfg(test)]
  #[path = "type_page_labels_tests.rs"]
