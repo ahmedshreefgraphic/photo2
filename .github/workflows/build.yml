@@ -322,12 +322,32 @@ jobs:
           cargo -V
           Write-Output '========================='
           # اللوج بيتحفظ في ملف كمان، فأول خطأ بيطلع في صفحة التشغيل نفسها.
-          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath ..\build.log
+          # المسار مطلق قبل الدخول لـ src: المسار النسبي ..\build.log كان بيتحسب من بره الريبو
+          # بعد Pop-Location، فالملف ما كانش بيتلاقى وقت الفشل.
+          $log = Join-Path (Get-Location).Path 'build.log'
+          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           Pop-Location
           if ($code -ne 0) {
-            Get-Content ..\build.log -Tail 40 | Where-Object { $_ -ne '' } | ForEach-Object { Write-Output "::error::$_" }
-            throw 'البناء فشل — أول خطأ ظاهر فوق في صفحة التشغيل'
+            Write-Output "::error::البناء فشل بكود $code"
+            # التشخيص ما يفشلش لوحده: لو السجل مش موجود أو مش مقروء، بنقول كده وبنكمل للخطأ الأصلي.
+            try {
+              if (Test-Path -LiteralPath $log) {
+                $tail = @(Get-Content -LiteralPath $log -Tail 40 -ErrorAction Stop | Where-Object { $_ -ne '' })
+                if ($tail.Count -gt 0) {
+                  Write-Output '==== آخر ٤٠ سطر من سجل البناء ===='
+                  $tail | ForEach-Object { Write-Output $_ }
+                  $tail | ForEach-Object { Write-Output "::error::$_" }
+                } else {
+                  Write-Output "::error::سجل البناء موجود بس فاضي — $log"
+                }
+              } else {
+                Write-Output "::error::سجل البناء مش موجود — $log (البناء فشل قبل ما يكتب أي سطر)"
+              }
+            } catch {
+              Write-Output "::error::مقدرتش أقرا سجل البناء — $log : $($_.Exception.Message)"
+            }
+            throw 'البناء فشل — آخر سطور اللوج فوق في صفحة التشغيل'
           }
 
       - name: تجهيز الملف المضغوط
