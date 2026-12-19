@@ -441,6 +441,27 @@ index f4e9fa1..ffe4fcf 100644
  ];
  
  /// Preferences that nothing reads yet, so Edit › Preferences doesn't show them: a control that
+diff --git a/crates/engine-vector/src/cmd/type_styles_cmds.rs b/crates/engine-vector/src/cmd/type_styles_cmds.rs
+index 76fa46e..c59d996 100644
+--- a/crates/engine-vector/src/cmd/type_styles_cmds.rs
++++ b/crates/engine-vector/src/cmd/type_styles_cmds.rs
+@@ -11,7 +11,7 @@
+ 
+ use std::collections::HashSet;
+ 
+-use photocraft_doc::text::{CharStyle, ParagraphRun, ParagraphStyle, TextRun};
++use photocraft_doc::text::{CharStyle, Kashida, ParagraphRun, ParagraphStyle, TextRun};
+ use photocraft_doc::text_styles::{self as ts, CharacterStyleDef, ParagraphStyleDef, StyleAttrs};
+ use photocraft_doc::{Document, LayerContent, LayerId, TextLayer, TextStyles};
+ use serde_json::{Map, Value, json};
+@@ -129,6 +129,7 @@ fn perturbed_para() -> ParagraphStyle {
+         auto_leading: -1.0,
+         direction: TextDirection::Rtl,
+         hyphenate: true,
++        kashida: Kashida::Long,
+         style_sheet: None,
+         list: Some(photocraft_doc::text::ListStyle {
+             tier: 7,
 diff --git a/crates/text/src/layout.rs b/crates/text/src/layout.rs
 index b39085f..83debf4 100644
 --- a/crates/text/src/layout.rs
@@ -468,10 +489,10 @@ index b39085f..83debf4 100644
          if flow.prev_baseline.is_some() {
 diff --git a/crates/text/src/layout/kashida.rs b/crates/text/src/layout/kashida.rs
 new file mode 100644
-index 0000000..a40fed8
+index 0000000..6def122
 --- /dev/null
 +++ b/crates/text/src/layout/kashida.rs
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,217 @@
 +//! Kashida justification: Photoshop's Justification › Kashida, which stretches a justified Arabic
 +//! paragraph between its joined letters instead of its word spaces alone.
 +//!
@@ -582,17 +603,10 @@ index 0000000..a40fed8
 +    (first <= u && u <= last).then_some(kind)
 +}
 +
-+/// Whether a kashida can stand between the letters of `prev` and `next` (each a cluster's text):
-+/// `prev`'s last letter joins to the following letter and `next`'s first joins to the preceding
-+/// one. Marks and non-joining characters (a space, a hamza, a zero-width non-joiner) end the run,
-+/// so no point falls next to one.
-+pub(super) fn joins(prev: &str, next: &str) -> bool {
-+    let (Some(before), Some(after)) = (prev.chars().next_back(), next.chars().next()) else { return false };
-+    joins_chars(before, after)
-+}
-+
-+/// [`joins`] for two characters.
-+pub(super) fn joins_chars(prev: char, next: char) -> bool {
++/// Whether a kashida can stand between `prev` and `next`: `prev` joins to the letter after it and
++/// `next` joins to the letter before it. Marks and non-joining characters (a space, a hamza, a
++/// zero-width non-joiner) end the run, so no point falls next to one.
++pub(super) fn joins(prev: char, next: char) -> bool {
 +    let (Some(a), Some(b)) = (joining_type(prev), joining_type(next)) else { return false };
 +    matches!(a, b'D' | b'C') && matches!(b, b'D' | b'R' | b'C')
 +}
@@ -658,18 +672,18 @@ index 0000000..a40fed8
 +    #[test]
 +    fn a_kashida_stands_only_between_letters_that_join() {
 +        // Dual-joining letters join on both sides: the middle of a word.
-+        assert!(joins("ب", "ب"));
++        assert!(joins('ب', 'ب'));
 +        // Alef and dal join only to the letter before them: no kashida after them.
-+        assert!(!joins("ا", "ب"));
-+        assert!(!joins("د", "ب"));
++        assert!(!joins('ا', 'ب'));
++        assert!(!joins('د', 'ب'));
 +        // A hamza and a space are non-joining.
-+        assert!(!joins("ء", "ب"));
-+        assert!(!joins("ب", " "));
++        assert!(!joins('ء', 'ب'));
++        assert!(!joins('ب', ' '));
 +        // A mark is transparent: it never takes a kashida next to it.
-+        assert!(!joins("ب", "\u{64E}"));
-+        assert!(!joins("\u{64E}", "ب"));
++        assert!(!joins('ب', '\u{64E}'));
++        assert!(!joins('\u{64E}', 'ب'));
 +        // Latin letters don't join.
-+        assert!(!joins("a", "b"));
++        assert!(!joins('a', 'b'));
 +    }
 +
 +    #[test]
@@ -697,7 +711,7 @@ index 0000000..a40fed8
 +    }
 +}
 diff --git a/crates/text/src/layout/shaping.rs b/crates/text/src/layout/shaping.rs
-index 1ea013f..7523fc8 100644
+index 1ea013f..c531286 100644
 --- a/crates/text/src/layout/shaping.rs
 +++ b/crates/text/src/layout/shaping.rs
 @@ -92,6 +92,9 @@ struct ParaText {
@@ -836,7 +850,7 @@ index 1ea013f..7523fc8 100644
              si0,
              si_end,
              roman: Vec::new(),
-@@ -485,6 +525,104 @@ impl<'a> Para<'a> {
+@@ -485,6 +525,107 @@ impl<'a> Para<'a> {
          &self.env.styles[self.si0]
      }
  
@@ -859,7 +873,10 @@ index 1ea013f..7523fc8 100644
 +        if insertions.is_empty() {
 +            return None;
 +        }
-+        Some(Self::build(self.env, fonts, self.index, self.start, self.content_end, self.ps.clone(), &self.marker, &insertions))
++        // `build` filters the marker and puts the gap after it again: hand it the marker without
++        // the gap, so a list paragraph's gap is not doubled.
++        let marker = self.marker.strip_suffix(LIST_MARKER_GAP).unwrap_or(self.marker.as_str());
++        Some(Self::build(self.env, fonts, self.index, self.start, self.content_end, self.ps.clone(), marker, &insertions))
 +    }
 +
 +    /// The kashida points a paragraph's lines take, from the slack each line leaves: `(content
@@ -900,7 +917,7 @@ index 1ea013f..7523fc8 100644
 +                        continue;
 +                    }
 +                    let (Some(prev), Some(next)) = (text[..i].chars().next_back(), text[i..].chars().next()) else { continue };
-+                    if !super::kashida::joins_chars(prev, next) {
++                    if !super::kashida::joins(prev, next) {
 +                        continue;
 +                    }
 +                    let after = text[i + next.len_utf8()..].chars().next();
@@ -941,7 +958,7 @@ index 1ea013f..7523fc8 100644
      /// Where the layer's text starts in the paragraph text: after the direction mark and the
      /// list marker, which are ours.
      pub(super) fn lead(&self) -> usize {
-@@ -493,6 +631,10 @@ impl<'a> Para<'a> {
+@@ -493,6 +634,10 @@ impl<'a> Para<'a> {
  
      /// Text offset of the paragraph text's byte `o`, as the layer's text offset.
      pub(super) fn map_offset(&self, o: usize) -> usize {
@@ -952,7 +969,7 @@ index 1ea013f..7523fc8 100644
          (self.start + self.remap.to_content(o, self.lead())).min(self.content_end)
      }
  
-@@ -738,3 +880,35 @@ fn cluster_advances(layout: &Layout<RunBrush>, ranges: &[(Range<usize>, f32, f32
+@@ -738,3 +883,35 @@ fn cluster_advances(layout: &Layout<RunBrush>, ranges: &[(Range<usize>, f32, f32
      }
      out
  }
@@ -2303,7 +2320,7 @@ index 46964d1..de5bbfa 100644
  mod options_bar;
 diff --git a/crates/ui-egui/src/tools/type_tool/justification.rs b/crates/ui-egui/src/tools/type_tool/justification.rs
 new file mode 100644
-index 0000000..fddba7d
+index 0000000..acd227f
 --- /dev/null
 +++ b/crates/ui-egui/src/tools/type_tool/justification.rs
 @@ -0,0 +1,111 @@
@@ -2317,7 +2334,7 @@ index 0000000..fddba7d
 +
 +use craft::ui::contract::Bind;
 +use craft::ui::menu::PanelRow;
-+use craft::ui::patterns::form_dialogs::{DialogFields, FormDialog, Param, ParamDialog, ParamKind, ParamResult};
++use craft::ui::patterns::form_dialogs::{DialogFields, Param, ParamDialog, ParamKind, ParamResult};
 +use craft::ui::runtime::commands::{CommandRef, CommandSet as _, CommandState};
 +use craft::ui::runtime::env::Label;
 +use photocraft_doc::text::Kashida;
