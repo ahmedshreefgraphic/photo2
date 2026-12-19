@@ -697,7 +697,7 @@ index 0000000..a40fed8
 +    }
 +}
 diff --git a/crates/text/src/layout/shaping.rs b/crates/text/src/layout/shaping.rs
-index 1ea013f..a1b62e7 100644
+index 1ea013f..7523fc8 100644
 --- a/crates/text/src/layout/shaping.rs
 +++ b/crates/text/src/layout/shaping.rs
 @@ -92,6 +92,9 @@ struct ParaText {
@@ -887,7 +887,7 @@ index 1ea013f..a1b62e7 100644
 +            if !slack.is_finite() || slack <= 0.0 {
 +                continue;
 +            }
-+            let Some(advance) = line_tatweel(line) else { continue };
++            let Some(advance) = line_tatweel(&line) else { continue };
 +            // One kashida point per word, at the word's highest priority opportunity; a tie goes to
 +            // the one closest to the word's end.
 +            let range = line.text_range();
@@ -2303,7 +2303,7 @@ index 46964d1..de5bbfa 100644
  mod options_bar;
 diff --git a/crates/ui-egui/src/tools/type_tool/justification.rs b/crates/ui-egui/src/tools/type_tool/justification.rs
 new file mode 100644
-index 0000000..c74a7a0
+index 0000000..fddba7d
 --- /dev/null
 +++ b/crates/ui-egui/src/tools/type_tool/justification.rs
 @@ -0,0 +1,111 @@
@@ -2402,7 +2402,7 @@ index 0000000..c74a7a0
 +/// Opens the Justification dialog on the target's current Kashida.
 +pub(crate) fn open(app: &mut PhotocraftApp) {
 +    let fields = DialogFields::from_pairs([("kashida", current(app))]);
-+    crate::dialogs::params::open_param(app, KEY, fields, Value::Null, dialog);
++    let _ = crate::dialogs::params::open_param(app, KEY, fields, Value::Null, dialog);
 +}
 +
 +/// Whether the parameter dialog `key` is the Justification dialog.
