@@ -237,10 +237,10 @@ jobs:
             @{ change = '12. عمود الأدوات زي أدوبي'; file = 'crates\ui-egui\src\app\sizes.json'; text = '"size.rail.button": 26, "size.rail.width": 36' },
             @{ change = '12. عمود الأدوات زي أدوبي'; file = 'crates\engine-core\src\prefs.rs'; text = 'pub show_add_image: bool' },
             @{ change = '12. عمود الأدوات زي أدوبي'; file = 'crates\ui-egui\src\panels\toolbar.rs'; text = 'let show_add_image = app.session.prefs().toolbar.show_add_image;' }
-            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\view_cmds.rs'; text = 'pub(crate) fn language_options_unavailable' },
-            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\state.rs'; text = 'language_options_unavailable(id).is_some()' },
-            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\enable_rules.rs'; text = 'crate::view_cmds::language_options_unavailable(id)' },
-            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\view_cmds\dispatch.rs'; text = 'return LANGUAGE_OPTIONS.contains(&k).then_some(false);' }
+            @{ change = '13. Language Options والدقات شغّالة'; file = 'crates\ui-egui\src\menus\view_cmds\dispatch.rs'; text = 'fn language_options_engine(key: &str)' },
+            @{ change = '13. Language Options والدقات شغّالة'; file = 'crates\engine-core\src\cmd\type_extra_cmds.rs'; text = 'spec!("type.digits.default"' },
+            @{ change = '13. Language Options والدقات شغّالة'; file = 'crates\ui-egui\src\tools\type_tool\character_menu_ui.rs'; text = 'tl!("Middle Eastern Features")' },
+            @{ change = '13. Language Options والدقات شغّالة'; file = 'crates\ui-egui\src\menus\view_cmds.rs'; text = 'language_options_unavailable'; absent = $true }
             @{ change = '14. Open As والـ RAW'; file = 'crates\engine-core\src\cmd\file_cmds\open.rs'; text = 'pub fn is_open_as_format(ext: &str) -> bool' },
             @{ change = '14. Open As والـ RAW'; file = 'crates\ui-egui\src\dialogs\open_as_ui.rs'; text = 'pub const KIND: &str = "openAs";' },
             @{ change = '14. Open As والـ RAW'; file = 'crates\ui-egui\src\file_open.rs'; text = 'if ext == "raw" {' },
@@ -404,6 +404,26 @@ jobs:
             }
             throw 'البناء فشل — آخر سطور اللوج فوق في صفحة التشغيل'
           }
+
+      - name: تنزيل ONNX Runtime جانب البرنامج (محرك الذكاء الاصطناعي)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # البصمة دي هي بصمة الملف اللي بيتحط جانب البرنامج بالظبط. لو جيت هاب غيّر الأصل،
+          # البناء بيفشل هنا بدل ما يشحن ملف تاني.
+          $dllHash = 'b95efb2113b603bbbf3f191061c5516a871ed546893c820e4f3b7b6c358dbf2a'
+          $zip = 'ort.zip'
+          curl.exe -L --retry 3 --fail --silent --show-error -o $zip 'https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-1.24.4.zip'
+          if ($LASTEXITCODE -ne 0) { throw 'تعذّر تنزيل ONNX Runtime من جيت هاب' }
+          Expand-Archive -Path $zip -DestinationPath 'ort' -Force
+          $dll = 'ort\onnxruntime-win-x64-1.24.4\lib\onnxruntime.dll'
+          if (-not (Test-Path $dll)) { throw 'ملف onnxruntime.dll مش موجود في الأرشيف' }
+          $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $dllHash) { throw "onnxruntime.dll مش النسخة المتوقعة: $hash" }
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item $dll 'out\'
+          Remove-Item $zip -Force
+          Write-Output "onnxruntime.dll جانب البرنامج: $((Get-Item 'out\onnxruntime.dll').Length) بايت"
 
       - name: تجهيز الملف المضغوط
         shell: pwsh
