@@ -3,7 +3,7 @@
 # الريبو ده مفيهوش كود PhotoCraft: الـ workflow بينزّل النسخة الأصلية من جيت هاب عند
 # الكوميت المثبّت تحت، وبيطبّق عليه ملف camera-raw.patch (وفيه محرر index.html جواه)،
 # وبعدها يبني البرنامج على سيرفرات جيت هاب وينزّل الملف المضغوط.
-# وفيه كمان changes.patch: تعديلاتنا التسعة على كود PhotoCraft، بتتطبق بعد باتش المحرر
+# وفيه كمان changes.patch: تعديلاتنا الخمسة والعشرين على كود PhotoCraft، بتتطبق بعد باتش المحرر
 # وقبل البناء، والبناء بيتأكد إن كل تعديل منها ظاهر في الكود.
 #
 # لو أي خطوة فشلت، سبب الفشل بيظهر في صفحة التشغيل نفسه في أول الصفحة (تحت علامة الخطأ).
@@ -103,6 +103,12 @@ jobs:
           } else {
             Write-Output 'نهايات سطور الباتش سليمة (LF)'
           }
+          # الباتش نفسه: بصمته بعد إصلاح نهايات السطور، عشان الملف الغلط يتوقف هنا مش عند git apply.
+          $patchHash = (Get-FileHash 'camera-raw.patch' -Algorithm SHA256).Hash.ToLower()
+          if ($patchHash -ne 'cc2dceffd64843a0b244b99b1a61482b0bbbe13983d27c4159d20e44de210e28') {
+            throw "camera-raw.patch مش هو الملف المطلوب: $patchHash"
+          }
+          Write-Output 'بصمة camera-raw.patch مطابقة'
 
           # 3) التطبيق.
           $flags = @()
@@ -144,13 +150,13 @@ jobs:
             Write-Output '::error::الباتش اشتغل ناقص: أمر القائمة أو وصلة invoke مش موجود'
             throw 'الباتش اشتغل ناقص'
           }
-          if ($editor -ne '9d7fb64fe566f4ee6ae03e39beaa39dd97bdbd008e012910d96154995a8f26a3') {
+          if ($editor -ne '455f8ff0303acaf49ecbe3507ee8a03b1e1f1691c12d494f812dc106ced9f2c3') {
             Write-Output "::error::ملف المحرر مش هو ملفك الأصلي: $editor"
             throw 'ملف المحرر اللي في الباتش مش مطابق للأصل'
           }
           Write-Output 'محرر RAW Develop اتطبّق على الكود'
 
-      - name: تطبيق تعديلاتنا (تسعة تعديلات)
+      - name: تطبيق تعديلاتنا (خمسة وعشرين تعديل)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -173,7 +179,7 @@ jobs:
           }
 
           $size = (Get-Item 'changes.patch').Length
-          if ($size -lt 110000) { throw "ملف changes.patch ناقص أو مش مرفوع كامل ($size بايت)" }
+          if ($size -lt 140000) { throw "ملف changes.patch ناقص أو مش مرفوع كامل ($size بايت)" }
           Write-Output "حجم changes.patch: $size بايت"
 
           $check = git apply --check --verbose --directory=src changes.patch 2>&1
@@ -183,7 +189,7 @@ jobs:
           }
           git apply --verbose --directory=src changes.patch 2>&1 | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'تعذّر تطبيق changes.patch بعد ما اتأكد إنه راكب' }
-          Write-Output 'تعديلاتنا التسعة اتطبقت على src'
+          Write-Output 'تعديلاتنا الخمسة والعشرين اتطبقت على src'
 
       - name: التأكد إن كل تعديل اتطبق فعلاً
         shell: pwsh
@@ -193,32 +199,97 @@ jobs:
           $checks = @(
             @{ change = '1. الأداء: من غير سؤال GPU'; file = 'crates\ui-egui\src\gpu_status.rs'; text = 'photocraft.gpu.fallback_reported' },
             @{ change = '1. الأداء: من غير سؤال GPU'; file = 'crates\ui-egui\src\app\gpu.rs'; text = 'software adapter: the CPU canvas draws the document' },
-            @{ change = '2. المحرر جوه نافذة البرنامج'; file = 'crates\ui-egui\Cargo.toml'; text = 'photocraft-webhost' },
-            @{ change = '2. المحرر جوه نافذة البرنامج'; file = 'crates\webhost\src\lib.rs'; text = 'pub struct Host' },
-            @{ change = '2. المحرر جوه نافذة البرنامج'; file = 'crates\ui-egui\src\app.rs'; text = 'camera_raw::frame' },
-            @{ change = '3. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\custom_rows.rs'; text = 'fn memory_usage_block' },
-            @{ change = '3. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\fields.rs'; text = 'drawn whole by the app, in English' },
-            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\engine-core\src\cmd\lens_cmds.rs'; text = 'PhotoCraft has no Camera Raw screen' },
-            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'filter.cameraRaw'; absent = $true },
-            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\engine-core\src\prefs\validate.rs'; text = '("rawDefaults", "RAW Defaults")'; absent = $true },
-            @{ change = '4. من غير شاشة Camera Raw'; file = 'crates\ui-egui\src\jobs_ui.rs'; text = 'No Camera Raw screen' },
-            @{ change = '5. كلام شاشة البداية'; file = 'crates\ui-egui\src\canvas\start_screen.rs'; text = 'Welcome to PhotoCraft' },
-            @{ change = '5. كلام شاشة البداية'; file = 'crates\ui-egui\src\canvas\start_screen.rs'; text = 'New file' },
-            @{ change = '6. سؤال الدمج على CMYK و Lab'; file = 'crates\engine-core\src\cmd\color_cmds.rs'; text = 'flatten_command' },
-            @{ change = '6. سؤال الدمج على CMYK و Lab'; file = 'crates\ui-egui\src\dialogs\grayscale_mode_prompt.rs'; text = 'fn ask_flatten' },
-            @{ change = '6. سؤال الدمج على CMYK و Lab'; file = 'crates\ui-egui\src\menus\invoke.rs'; text = 'ask_flatten' },
-            @{ change = '7. Smoothness في التدرج'; file = 'crates\ui-egui\src\state\tool_options.rs'; text = 'gradient_smoothness' },
-            @{ change = '7. Smoothness في التدرج'; file = 'crates\ui-egui\src\tools\gradient_ui\bar.rs'; text = 'gradient_smoothness' },
-            @{ change = '8. PDF Presentation'; file = 'crates\engine-core\src\cmd\automate_cmds\pdf_presentation.rs'; text = 'PDF' },
-            @{ change = '8. PDF Presentation'; file = 'crates\ui-egui\src\dialogs\pdf_presentation_ui.rs'; text = 'PDF' },
-            @{ change = '8. PDF Presentation'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'file.automate.pdfPresentation' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\doc\src\text.rs'; text = 'pub enum Kashida {' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\text\src\layout\kashida.rs'; text = 'pub(super) const TATWEEL' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\text\src\layout.rs'; text = 'mod kashida;' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\engine-core\src\cmd\type_cmds.rs'; text = 'kashida' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\ui-egui\src\tools\type_tool\justification.rs'; text = 'type.justification' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\ui-egui\src\panels\registry.rs'; text = 'justification::panel_rows' },
-            @{ change = '9. الكشيدة في التسطير'; file = 'crates\text\src\layout\kashida.rs'; text = 'pub(super) fn priority(' }
+            @{ change = '2. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\custom_rows.rs'; text = 'fn memory_usage_block' },
+            @{ change = '2. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\fields.rs'; text = 'drawn whole by the app, in English' },
+            @{ change = '2. الأداء وأقراص التخزين المؤقت'; file = 'crates\ui-egui\src\prefs\prefs_ui\custom_rows.rs'; text = 'performance.legacyCompositing' },
+            @{ change = '3. من غير شاشة Camera Raw'; file = 'crates\engine-core\src\cmd\lens_cmds.rs'; text = 'PhotoCraft has no Camera Raw screen' },
+            @{ change = '3. من غير شاشة Camera Raw'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'filter.cameraRaw'; absent = $true },
+            @{ change = '3. من غير شاشة Camera Raw'; file = 'crates\engine-core\src\prefs\validate.rs'; text = '("rawDefaults", "RAW Defaults")'; absent = $true },
+            @{ change = '3. من غير شاشة Camera Raw'; file = 'crates\ui-egui\src\jobs_ui.rs'; text = 'No Camera Raw screen' },
+            @{ change = '4. كلام شاشة البداية'; file = 'crates\ui-egui\src\canvas\start_screen.rs'; text = 'Welcome to PhotoCraft' },
+            @{ change = '4. كلام شاشة البداية'; file = 'crates\ui-egui\src\canvas\start_screen.rs'; text = 'New file' },
+            @{ change = '5. سؤال الدمج على CMYK و Lab'; file = 'crates\engine-core\src\cmd\color_cmds.rs'; text = 'flatten_command' },
+            @{ change = '5. سؤال الدمج على CMYK و Lab'; file = 'crates\ui-egui\src\dialogs\grayscale_mode_prompt.rs'; text = 'fn ask_flatten' },
+            @{ change = '5. سؤال الدمج على CMYK و Lab'; file = 'crates\ui-egui\src\menus\invoke.rs'; text = 'ask_flatten' }
+            @{ change = '11. الفيبرانس والدمج على CMYK و Lab'; file = 'crates\engine-core\src\cmd\image_cmds.rs'; text = '"flatten":bool=false (flatten the layers before converting)' }
+            @{ change = '11. الفيبرانس والدمج على CMYK و Lab'; file = 'crates\engine-core\src\cmd\image_cmds.rs'; text = '"image.mode.grayscale" | "image.mode.bits32" | "image.mode.cmyk" | "image.mode.lab"' },
+            @{ change = '11. الفيبرانس والدمج على CMYK و Lab'; file = 'crates\ui-egui\src\dialogs\mode_change_vibrance.rs'; text = 'tl!("Continue")' },
+            @{ change = '6. Smoothness في التدرج'; file = 'crates\ui-egui\src\state\tool_options.rs'; text = 'gradient_smoothness' },
+            @{ change = '6. Smoothness في التدرج'; file = 'crates\ui-egui\src\tools\gradient_ui\bar.rs'; text = 'gradient_smoothness' },
+            @{ change = '7. PDF Presentation'; file = 'crates\engine-core\src\cmd\automate_cmds\pdf_presentation.rs'; text = 'PDF' },
+            @{ change = '7. PDF Presentation'; file = 'crates\ui-egui\src\dialogs\pdf_presentation_ui.rs'; text = 'PDF' },
+            @{ change = '7. PDF Presentation'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'file.automate.pdfPresentation' }
+            @{ change = '7. PDF Presentation'; file = 'crates\ui-egui\src\dialogs\pdf_presentation_ui.rs'; text = 'fn row(&self, key: &str)' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\doc\src\text.rs'; text = 'pub enum Kashida {' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\text\src\layout\kashida.rs'; text = 'pub(super) const TATWEEL' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\text\src\layout.rs'; text = 'mod kashida;' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\engine-core\src\cmd\type_cmds.rs'; text = 'kashida' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\ui-egui\src\tools\type_tool\panel.rs'; text = 'fn kashida_select' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\text\src\layout\kashida.rs'; text = 'pub(super) fn priority(' },
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\engine-vector\src\cmd\type_styles_cmds.rs'; text = 'kashida: Kashida::Long,' }
+            @{ change = '8. الكشيدة في لوحة الحروف'; file = 'crates\ui-egui\src\tools\type_tool\panel.rs'; text = 'shown.inner.unwrap_or_default().committed().copied()' },
+            @{ change = '9. الأداء والاستقرار'; file = 'apps\photocraft\src\crash_guard.rs'; text = 'photocraft-crash.log' },
+            @{ change = '9. الأداء والاستقرار'; file = 'crates\engine-core\src\prefs.rs'; text = 'gpu_compositor_allowed' },
+            @{ change = '9. الأداء والاستقرار'; file = 'crates\engine-core\src\prefs.rs'; text = 'memory_usage_cap_for' },
+            @{ change = '9. الأداء والاستقرار'; file = 'crates\ui-egui\src\app\gpu.rs'; text = 'legacy_compositing' }
+            @{ change = '10. كارت التلميح زي أدوبي'; file = 'crates\ui-egui\src\panels\toolbar_tool_cards.rs'; text = 'let t = crate::theme::Tokens::get(ui.ctx());' },
+            @{ change = '10. كارت التلميح زي أدوبي'; file = 'crates\ui-egui\src\theme.rs'; text = 'canvas: Color32::from_rgb(36, 36, 36),' }
+            @{ change = '12. عمود الأدوات زي أدوبي'; file = 'crates\ui-egui\src\app\sizes.json'; text = '"size.rail.button": 26, "size.rail.width": 36' },
+            @{ change = '12. عمود الأدوات زي أدوبي'; file = 'crates\engine-core\src\prefs.rs'; text = 'pub show_add_image: bool' },
+            @{ change = '12. عمود الأدوات زي أدوبي'; file = 'crates\ui-egui\src\panels\toolbar.rs'; text = 'let show_add_image = app.session.prefs().toolbar.show_add_image;' }
+            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\view_cmds.rs'; text = 'pub(crate) fn language_options_unavailable' },
+            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\state.rs'; text = 'language_options_unavailable(id).is_some()' },
+            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\enable_rules.rs'; text = 'crate::view_cmds::language_options_unavailable(id)' },
+            @{ change = '13. Language Options مقفولة'; file = 'crates\ui-egui\src\menus\view_cmds\dispatch.rs'; text = 'return LANGUAGE_OPTIONS.contains(&k).then_some(false);' }
+            @{ change = '14. Open As والـ RAW'; file = 'crates\engine-core\src\cmd\file_cmds\open.rs'; text = 'pub fn is_open_as_format(ext: &str) -> bool' },
+            @{ change = '14. Open As والـ RAW'; file = 'crates\ui-egui\src\dialogs\open_as_ui.rs'; text = 'pub const KIND: &str = "openAs";' },
+            @{ change = '14. Open As والـ RAW'; file = 'crates\ui-egui\src\file_open.rs'; text = 'if ext == "raw" {' },
+            @{ change = '15. Refine Presets'; file = 'crates\engine-core\src\presets\refine.rs'; text = 'pub fn builtin() -> Vec<RefinePreset>' },
+            @{ change = '15. Refine Presets'; file = 'crates\engine-core\src\cmd\smartselect_cmds.rs'; text = 'crate::presets::refine::remember(s, p);' },
+            @{ change = '15. Refine Presets'; file = 'crates\ui-egui\src\menus\invoke.rs'; text = 'pub(super) fn refine_preset_row(id: &str) -> Option<usize>' },
+            @{ change = '15. Refine Presets'; file = 'crates\ui-egui\src\menus\state.rs'; text = 'i if refine_preset_delete_row(i).is_some() => true,' },
+            @{ change = '15. Refine Presets'; file = 'crates\ui-egui\src\menu_catalog.rs'; text = 'select.refinePresets.save' }
+            @{ change = '16. أداة Patch: Transparent وDiffusion'; file = 'crates\engine-paint\src\cmd\retouch_cmds.rs'; text = '"transparent":bool=false (Normal Patch: blend by the sampled texture' },
+            @{ change = '16. أداة Patch: Transparent وDiffusion'; file = 'crates\engine-paint\src\cmd\retouch_cmds\patch.rs'; text = 'fn patch_weight(fmt: &PixelFormat, src: &Region, cov: Vec<f32>, diffusion: u8, transparent: bool) -> Vec<f32>' },
+            @{ change = '16. أداة Patch: Transparent وDiffusion'; file = 'crates\ui-egui\src\canvas\patch_preview.rs'; text = 'let transparent = app.ui.tool_options.patch_transparent;' },
+            @{ change = '16. أداة Patch: Transparent وDiffusion'; file = 'crates\engine-core\src\cmd\table\image\adjustments.rs'; text = '"vignetteStyle":"highlightPriority|colorPriority|paintOverlay"' }
+            @{ change = '17. PDF بالفيكتور'; file = 'crates\io\src\pdf.rs'; text = 'fn vectors_allowed(doc: &Document) -> bool' },
+            @{ change = '17. PDF بالفيكتور'; file = 'crates\io\src\pdf.rs'; text = 'fn plain(layer: &Layer) -> bool' },
+            @{ change = '17. PDF بالفيكتور'; file = 'crates\io\src\pdf.rs'; text = 'kept their topmost simple shape and text layers as vectors, the rest is flattened' }
+            @{ change = '18. الفيكتور مع بروفايل'; file = 'crates\io\src\pdf.rs'; text = 'let signature: [u8; 4] = profile.get(16..20)?.try_into().ok()?;' },
+            @{ change = '18. الفيكتور مع بروفايل'; file = 'crates\io\src\pdf.rs'; text = 'Some(profile) => profile_space(profile) == Some(doc.mode),' },
+            @{ change = '18. الفيكتور مع بروفايل'; file = 'crates\io\src\pdf\tests.rs'; text = 'fn a_profile_of_the_documents_own_space_keeps_the_vectors()' },
+            @{ change = '18. الفيكتور مع بروفايل'; file = 'crates\io\src\pdf\tests.rs'; text = 'fn a_profile_of_another_space_keeps_the_layers_raster()' }
+            @{ change = '19. الطباعة بالفيكتور'; file = 'crates\engine-core\src\cmd\print_cmds.rs'; text = 'photocraft_io::pdf::print_vectors(doc, page.rect)' },
+            @{ change = '19. الطباعة بالفيكتور'; file = 'crates\io\src\pdf.rs'; text = 'pub fn print_vectors(doc: &Document, rect: (f64, f64, f64, f64)) -> Option<String>' },
+            @{ change = '19. الطباعة بالفيكتور'; file = 'crates\io\src\pdf\text.rs'; text = 'pub(super) fn outline_ops(prepared: &PreparedText' },
+            @{ change = '19. الطباعة بالفيكتور'; file = 'crates\engine-core\src\cmd\print_cmds\tests.rs'; text = 'fn a_printed_page_draws_its_vectors_between_the_image_and_the_marks()' },
+            @{ change = '19. الطباعة بالفيكتور'; file = 'crates\engine-core\src\cmd\print_cmds\tests.rs'; text = 'fn print_writes_the_documents_text_as_vectors()' },
+            @{ change = '19. الطباعة بالفيكتور'; file = 'crates\engine-core\src\cmd\print_cmds\tests.rs'; text = 'fn separations_carry_no_vector_content()' }
+            @{ change = '20. قايمة Image بصراحة'; file = 'crates\ui-egui\src\dialogs\filter_dialog.rs'; text = 'and its merged-only box, as the reference does' },
+            @{ change = '20. قايمة Image بصراحة'; file = 'crates\ui-egui\src\dialogs\filter_dialog\rows.rs'; text = 'tl!("Duplicate Merged Layers Only")' },
+            @{ change = '20. قايمة Image بصراحة'; file = 'crates\ui-egui\src\dialogs\filter_dialog\rows.rs'; text = 'Shadow is accepted and has no effect yet.' },
+            @{ change = '20. قايمة Image بصراحة'; file = 'crates\ui-egui\src\menus\enable_rules.rs'; text = 'Image > Crop crops to the selection: make a selection, or use the Crop tool.' }
+            @{ change = '21. Trap بسؤال وعرض'; file = 'crates\ui-egui\src\dialogs\filter_dialog.rs'; text = '| "image.trap"' },
+            @{ change = '21. Trap بسؤال وعرض'; file = 'crates\engine-vector\src\cmd\trap_cmds.rs'; text = '{"width":1..10=1}' },
+            @{ change = '21. Trap بسؤال وعرض'; file = 'crates\engine-vector\src\cmd\trap_cmds.rs'; text = '.round().clamp(1.0, 10.0) as usize' }
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd\\build.rs'; text = 'fn kashida_value(k: Kashida) -> Option<i64>' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd\\build.rs'; text = 'paras.get(para).and_then(|p| kashida_value(p.style.kashida))' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd\\build.rs'; text = 'cuts.extend(para_starts16.iter().copied().filter(|s| *s > at16 && *s < end));' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd\\build.rs'; text = 'fn set_txt2_directions(model: &mut E, layer: &TextLayer)' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd\\import.rs'; text = 'fn kashida_from_value(v: i64) -> Option<Kashida>' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd\\import.rs'; text = '*slot = lookup(d, base, "Kashida").and_then(E::as_i64).and_then(kashida_from_value);' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\text\\src\\psd.rs'; text = 'fn kashida_round_trips_through_the_tysh_block()' },
+            @{ change = '22. الكشيدة والاتجاه في PSD'; file = 'crates\\io\\tests\\it\\psd_style_sheets.rs'; text = 'fn right_to_left_paragraph_survives_a_psd_file_on_disk()' }
+            @{ change = '23. مكان الحركات'; file = 'crates\\doc\\src\\text.rs'; text = 'pub diacritic_x: f32,' },
+            @{ change = '23. مكان الحركات'; file = 'crates\\engine-core\\src\\cmd\\type_cmds.rs'; text = 's.diacritic_x = v.clamp(DIACRITIC_MIN, DIACRITIC_MAX);' },
+            @{ change = '23. مكان الحركات'; file = 'crates\\ui-egui\\src\\tools\\type_tool\\values.rs'; text = 'CharacterChange::DiacriticX(v) => json!({"diacriticX": v}),' },
+            @{ change = '23. مكان الحركات'; file = 'crates\\ui-egui\\src\\tools\\type_tool\\panel.rs'; text = 'mod character_diacritic_rows_tests;' },
+            @{ change = '23. مكان الحركات'; file = 'crates\\text\\src\\layout\\marks.rs'; text = 'fn the_diacritic_position_moves_the_marks_and_not_the_letters()' }
+            @{ change = '24. ParaSpec'; file = 'crates\\text\\src\\layout\\shaping.rs'; text = 'The paragraph-specific inputs [`Para::build`] needs beyond the shared environment and fonts:' },
+            @{ change = '24. ParaSpec'; file = 'crates\\text\\src\\layout\\shaping.rs'; text = 'ParaSpec { index, start: range.start, content_end, ps, marker, insertions: &[] }' },
+            @{ change = '24. ParaSpec'; file = 'crates\\text\\src\\layout\\shaping.rs'; text = 'ps: self.ps.clone(), marker, insertions: &insertions }' }
+            @{ change = '25. توثيق PDF بالفيكتور'; file = 'docs\\gaps.md'; text = 'G10: PDF write keeps each page' }
           )
           $bad = @()
           foreach ($c in $checks) {
@@ -240,12 +311,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $bad += 'الكود مش مطابق لـ changes.patch بالظبط (فيه تعديل زيادة أو ناقص)' }
           # محرر RAW Develop لازم يفضل زي ما هو بايت ببايت.
           $editor = (Get-FileHash 'src\crates\ui-egui\assets\camera-raw.html' -Algorithm SHA256).Hash.ToLower()
-          if ($editor -ne '9d7fb64fe566f4ee6ae03e39beaa39dd97bdbd008e012910d96154995a8f26a3') { $bad += "ملف المحرر اتغيّر: $editor" }
+          if ($editor -ne '455f8ff0303acaf49ecbe3507ee8a03b1e1f1691c12d494f812dc106ced9f2c3') { $bad += "ملف المحرر اتغيّر: $editor" }
           if ($bad.Count -gt 0) {
             $bad | ForEach-Object { Write-Output "::error::$_" }
             throw "التعديلات مش مظبوطة ($($bad.Count) حاجة) — الأسماء فوق بتقول أنهي تعديل"
           }
-          Write-Output 'كل التعديلات التسعة موجودة، ومفيش .rej، والمحرر زي ما هو'
+          Write-Output 'كل التعديلات الخمسة والعشرين موجودة، ومفيش .rej، والمحرر زي ما هو'
 
       - name: تنزيل خطوط craft-fonts
         continue-on-error: true
@@ -286,22 +357,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'تعذّر تركيب هدف wasm32' }
           rustc --version
           cargo --version
-
-      - name: تجهيز الحزم وتحديث Cargo.lock
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # التعديل رقم 2 بيضيف crate جديدة (webhost) بمكتبة wry، فـ Cargo.lock لازم ياخد السطور
-          # الجديدة قبل خطوة البناء لأنها بتشتغل بـ --locked. cargo fetch بيحدّثه بأقل إضافة وينزّل الحزم.
-          Push-Location src
-          cargo fetch 2>&1 | ForEach-Object { Write-Output $_ }
-          $code = $LASTEXITCODE
-          Pop-Location
-          if ($code -ne 0) { throw 'تعذّر تجهيز الحزم أو تحديث Cargo.lock' }
-          if (-not (Select-String -Path 'src\Cargo.lock' -Pattern 'name = "wry"' -SimpleMatch -Quiet)) {
-            throw 'Cargo.lock مافيهوش wry بعد التحديث — التعديل رقم 2 مش كامل'
-          }
-          Write-Output 'Cargo.lock اتحدّث وفيه wry'
 
       - name: بناء البرنامج
         shell: pwsh
