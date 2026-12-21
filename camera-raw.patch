@@ -14,10 +14,10 @@ index 2dc227228c..02cb8354cf 100644
      ("help.website", "PhotoCraft Website", &["Help"], None),
 diff --git a/crates/ui-egui/assets/camera-raw.html b/crates/ui-egui/assets/camera-raw.html
 new file mode 100644
-index 0000000000..91f9bcc765
+index 0000000000..6fb6d85dbd
 --- /dev/null
 +++ b/crates/ui-egui/assets/camera-raw.html
-@@ -0,0 +1,4489 @@
+@@ -0,0 +1,4618 @@
 +<!doctype html>
 +<html lang="ar" dir="rtl">
 +<head>
@@ -4505,6 +4505,135 @@ index 0000000000..91f9bcc765
 +  sync();
 +})();
 +</script>
++<script>
++  /* ---------- History: one step per settled edit, newest first ---------- */
++  (function () {
++    var HIST = [], HAT = -1, HKEY = '', HTIMER = null, HBTN = null, HPANEL = null, tries = 0;
++
++    function hData() { try { return window.__zx.collect(); } catch (e) { return null; } }
++    function hKey(d) { try { return JSON.stringify([d.settings, d.local]); } catch (e) { return ''; } }
++
++    function hName(el) {
++      if (!el || !el.closest) return 'Edit';
++      var row = el.closest('.row');
++      var lab = row && row.querySelector('label');
++      if (lab) {
++        var t0 = (lab.textContent || '').replace(/\s+/g, ' ').trim();
++        if (t0) return t0;
++      }
++      var sec = el.closest('.sec');
++      if (sec) {
++        var h = sec.querySelector('.sec-h span:nth-child(2)');
++        if (h && (h.textContent || '').trim()) return h.textContent.replace(/\s+/g, ' ').trim();
++      }
++      var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
++      return (t && t.length <= 24) ? t : 'Edit';
++    }
++
++    function hPaint() {
++      if (!HPANEL || HPANEL.style.display !== 'block') return;
++      HPANEL.innerHTML = '';
++      var n = HIST.length, cur = null;
++      for (var j = 0; j < n; j++) (function (j) {
++        var i = n - 1 - j;                    /* newest step at the top */
++        var r = document.createElement('div');
++        r.textContent = HIST[i].name;
++        r.title = HIST[i].name;
++        r.setAttribute('role', 'button');
++        r.style.cssText = 'padding:3px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' + (i === HAT ? ';background:#3f6ea8;color:#fff' : '');
++        if (i !== HAT) {
++          r.onmouseenter = function () { r.style.background = '#3a3a3a'; };
++          r.onmouseleave = function () { r.style.background = ''; };
++        }
++        r.onclick = function () { hGo(i); };
++        HPANEL.appendChild(r);
++        if (i === HAT) cur = r;
++      })(j);
++      if (cur && cur.offsetTop + cur.offsetHeight > HPANEL.clientHeight) {
++        HPANEL.scrollTop = cur.offsetTop + cur.offsetHeight - HPANEL.clientHeight + 4;
++      }
++    }
++
++    function hPush(name) {
++      var d = hData();
++      if (!d) return;
++      var k = hKey(d);
++      if (k === HKEY) return;
++      if (HAT < HIST.length - 1) HIST = HIST.slice(0, HAT + 1);
++      HIST.push({ name: name || 'Edit', data: d });
++      if (HIST.length > 60) HIST.splice(1, 1);
++      HAT = HIST.length - 1;
++      HKEY = k;
++      hPaint();
++    }
++
++    function hGo(i) {
++      if (i < 0 || i >= HIST.length || i === HAT) return;
++      var d = HIST[i].data;
++      try { window.__zx.applyEdits(d); } catch (e) { return; }
++      HAT = i;
++      HKEY = hKey(d);
++      hPaint();
++    }
++
++    function hLater(name) { clearTimeout(HTIMER); HTIMER = setTimeout(function () { hPush(name); }, 450); }
++
++    var ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M14.4 9.4a3.7 3.7 0 1 0 3.4 5.1"/><path d="M14.4 6.9v2.5h2.5"/></svg>';
++
++    function place() {
++      var bar = document.getElementById('topbar');
++      if (!bar) return false;
++      var sn = document.getElementById('snsec');
++      if (sn) sn.style.display = 'none';
++      HBTN = document.createElement('button');
++      HBTN.type = 'button';
++      HBTN.id = 'zxHistBtn';
++      HBTN.title = 'History';
++      HBTN.setAttribute('aria-label', 'History');
++      HBTN.style.cssText = 'display:inline-flex;align-items:center;gap:5px';
++      HBTN.innerHTML = ICON + '<span>History</span>';
++      HPANEL = document.createElement('div');
++      HPANEL.id = 'zxHist';
++      HPANEL.setAttribute('dir', 'rtl');
++      HPANEL.style.cssText = 'position:fixed;z-index:30;display:none;width:230px;max-height:320px;overflow:auto;background:#2b2b2b;border:1px solid #5a5a5a;border-radius:4px;box-shadow:0 8px 20px rgba(0,0,0,.5);font:11.5px/1.55 system-ui,Segoe UI,Tahoma,sans-serif;color:#dcdcdc;padding:4px 0';
++      document.body.appendChild(HPANEL);
++      HBTN.onclick = function () {
++        if (HPANEL.style.display === 'block') { HPANEL.style.display = 'none'; return; }
++        HPANEL.style.display = 'block';
++        var r = HBTN.getBoundingClientRect();
++        var w = HPANEL.offsetWidth || 230;
++        var left = Math.max(6, Math.min(r.right - w, (window.innerWidth || 900) - w - 6));
++        HPANEL.style.left = Math.round(left) + 'px';
++        HPANEL.style.top = Math.round(r.bottom + 4) + 'px';
++        hPaint();
++      };
++      document.addEventListener('pointerdown', function (e) {
++        if (HPANEL.style.display === 'block' && !HPANEL.contains(e.target) && !HBTN.contains(e.target)) HPANEL.style.display = 'none';
++      }, true);
++      document.addEventListener('input', function (e) { if (HPANEL.contains(e.target)) return; hLater(hName(e.target)); }, true);
++      document.addEventListener('change', function (e) { if (HPANEL.contains(e.target)) return; hLater(hName(e.target)); }, true);
++      document.addEventListener('click', function (e) {
++        if (!e.target || !e.target.closest) return;
++        var b = e.target.closest('button, select');
++        if (!b || b === HBTN || HPANEL.contains(b)) return;
++        hLater(hName(b));
++      }, true);
++      bar.appendChild(HBTN);
++      return true;
++    }
++
++    function boot() {
++      if (!window.__zx || !window.__zx.collect || !window.__zx.applyEdits || !document.getElementById('topbar')) {
++        if (++tries < 240) setTimeout(boot, 50);
++        return;
++      }
++      if (!place()) { if (++tries < 240) setTimeout(boot, 50); return; }
++      setTimeout(function () { if (!HIST.length) hPush('Open'); }, 700);
++    }
++
++    boot();
++  })();
++</script>
 +</body>
 +</html>
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
@@ -4523,10 +4652,10 @@ index 5f0eb6afac..3282f2a3db 100644
  
 diff --git a/crates/ui-egui/src/camera_raw.rs b/crates/ui-egui/src/camera_raw.rs
 new file mode 100644
-index 0000000000..8e482ac7dc
+index 0000000000..c411a343ee
 --- /dev/null
 +++ b/crates/ui-egui/src/camera_raw.rs
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,340 @@
 +//! Filter › RAW Develop Editor…: hands the open image to the RAW Develop editor and takes the
 +//! edited image back.
 +//!
@@ -4564,13 +4693,34 @@ index 0000000000..8e482ac7dc
 +
 +#[cfg(not(target_arch = "wasm32"))]
 +fn open(app: &mut crate::PhotocraftApp) -> Result<Value, String> {
++    let url = hosted_open(app)?;
++    launch(&url)?;
++    Ok(serde_json::json!({"url": url}))
++}
++
++/// Opens the editor for the open document and returns the address it is served at, for a host that
++/// draws the editor inside the app's own window instead of launching a browser.
++#[cfg(not(target_arch = "wasm32"))]
++pub fn hosted_open(app: &mut crate::PhotocraftApp) -> Result<String, String> {
 +    let image = document_png(app);
 +    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("cannot listen on this machine: {e}"))?;
 +    let port = listener.local_addr().map_err(|e| format!("cannot read the port: {e}"))?.port();
 +    std::thread::spawn(move || serve(listener, image));
-+    let url = format!("http://127.0.0.1:{port}/");
-+    launch(&url)?;
-+    Ok(serde_json::json!({"url": url}))
++    Ok(format!("http://127.0.0.1:{port}/"))
++}
++
++#[cfg(target_arch = "wasm32")]
++pub fn hosted_open(_app: &mut crate::PhotocraftApp) -> Result<String, String> {
++    Err("RAW Develop opens in the desktop app".into())
++}
++
++/// The editor's window belongs to the host, so there is nothing to close here; the loopback server
++/// ends with the process.
++pub fn hosted_close() {}
++
++/// The per-frame hook: an edited image the editor sent back lands in the document here.
++pub fn frame(app: &mut crate::PhotocraftApp) {
++    poll(app);
 +}
 +
 +/// The browser build has no desktop to open a window on.
@@ -4638,26 +4788,16 @@ index 0000000000..8e482ac7dc
 +        let mut parts = text.lines().next().unwrap_or("").split_whitespace();
 +        let method = parts.next().unwrap_or("");
 +        let target = parts.next().unwrap_or("/");
-+        if method == "POST" && target.starts_with("/ok") {
-+            let length = content_length(&text);
-+            let mut body = request[head..].to_vec();
-+            if length == 0 {
-+                // No `Content-Length`: the body runs to the end of the request.
-+                while let Ok(read) = stream.read(&mut buffer) {
-+                    if read == 0 {
-+                        break;
-+                    }
-+                    body.extend_from_slice(&buffer[..read]);
++        if method == "POST" && (target.starts_with("/ok") || target.starts_with("/cancel")) {
++            let body = request_body(&mut stream, &request, head, &text);
++            if target.starts_with("/cancel") {
++                // Cancelled: nothing goes into the document, and a result that was already
++                // waiting is dropped so a later OK cannot place a stale image.
++                if let Ok(mut slot) = RETURNED.lock() {
++                    *slot = None;
 +                }
-+            }
-+            while body.len() < length {
-+                match stream.read(&mut buffer) {
-+                    Ok(0) | Err(_) => break,
-+                    Ok(read) => body.extend_from_slice(&buffer[..read]),
-+                }
-+            }
-+            if length > 0 {
-+                body.truncate(length);
++                let _ = respond(&mut stream, "200 OK", "text/plain; charset=utf-8", b"cancelled");
++                continue;
 +            }
 +            if body.len() >= 8 {
 +                if let Ok(mut slot) = RETURNED.lock() {
@@ -4698,32 +4838,60 @@ index 0000000000..8e482ac7dc
 +    } catch (e) {}
 +  };
 +  img.src = '/image.png';
++
++  function closeSelf(){
++    try { window.close(); } catch (e) {}
++  }
++
 +  var ok = q('#okBtn');
-+  if (!ok) return;
-+  ok.addEventListener('click', function(){
-+    var ov = q('#ovImg');
-+    var before = ov ? ov.src : '';
-+    var label = ok.textContent;
-+    var tries = 0;
-+    var timer = setInterval(function(){
-+      tries++;
-+      var now = ov ? ov.src : '';
-+      if (now && now !== before) {
-+        clearInterval(timer);
-+        fetch(now).then(function(r){return r.blob();}).then(function(b){
-+          return fetch('/ok', {method:'POST', body: b});
-+        }).then(function(){
-+          ok.textContent = 'تم ✓';
-+          setTimeout(function(){ ok.textContent = label; }, 2000);
-+        }).catch(function(){
-+          ok.textContent = 'تعذر الإرجاع';
-+          setTimeout(function(){ ok.textContent = label; }, 2500);
-+        });
-+      } else if (tries > 240) {
-+        clearInterval(timer);
-+      }
-+    }, 50);
-+  }, true);
++  var cancel = q('#reset');
++  var overlay = q('#ov');
++  var shot = q('#ovImg');
++  var okLabel = ok ? ok.textContent : 'OK';
++  var busy = false;
++
++  if (ok) {
++    ok.onclick = function(){
++      if (busy) return;
++      busy = true;
++      ok.textContent = '…';
++      var before = shot ? shot.src : '';
++      var tries = 0;
++      /* His own export renders the developed image. It also opens the save overlay, which is
++         hidden on every tick so OK never asks him to save anything. */
++      if (typeof exportImg === 'function') exportImg('image/png');
++      var timer = setInterval(function(){
++        tries++;
++        if (overlay) overlay.style.display = 'none';
++        var now = shot ? shot.src : '';
++        if (now && now !== before) {
++          clearInterval(timer);
++          fetch(now).then(function(r){ return r.blob(); }).then(function(b){
++            return fetch('/ok', {method:'POST', body: b});
++          }).then(function(){
++            ok.textContent = 'تم ✓';
++            setTimeout(closeSelf, 150);
++          }).catch(function(){
++            ok.textContent = okLabel;
++            busy = false;
++          });
++        } else if (tries > 200) {
++          clearInterval(timer);
++          ok.textContent = okLabel;
++          busy = false;
++        }
++      }, 25);
++    };
++  }
++
++  if (cancel) {
++    cancel.onclick = function(){
++      cancel.textContent = '…';
++      fetch('/cancel', {method:'POST', body: 'cancel'}).catch(function(){}).then(function(){
++        setTimeout(closeSelf, 150);
++      });
++    };
++  }
 +})();
 +</script>"#;
 +    let mut page = EDITOR.to_vec();
@@ -4735,6 +4903,32 @@ index 0000000000..8e482ac7dc
 +#[cfg(not(target_arch = "wasm32"))]
 +fn end_of_head(request: &[u8]) -> Option<usize> {
 +    request.windows(4).position(|window| window == b"\r\n\r\n").map(|at| at + 4)
++}
++
++/// The request's body, read to `Content-Length`, or to the end of the request when it has none.
++#[cfg(not(target_arch = "wasm32"))]
++fn request_body(stream: &mut std::net::TcpStream, request: &[u8], head: usize, headers: &str) -> Vec<u8> {
++    let length = content_length(headers);
++    let mut body = request[head..].to_vec();
++    let mut buffer = [0u8; 16 * 1024];
++    if length == 0 {
++        while let Ok(read) = stream.read(&mut buffer) {
++            if read == 0 {
++                break;
++            }
++            body.extend_from_slice(&buffer[..read]);
++        }
++    }
++    while body.len() < length {
++        match stream.read(&mut buffer) {
++            Ok(0) | Err(_) => break,
++            Ok(read) => body.extend_from_slice(&buffer[..read]),
++        }
++    }
++    if length > 0 {
++        body.truncate(length);
++    }
++    body
 +}
 +
 +/// The request's `Content-Length`, or 0.
